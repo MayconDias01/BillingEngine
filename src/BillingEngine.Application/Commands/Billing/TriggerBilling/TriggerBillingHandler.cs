@@ -65,7 +65,11 @@ public class TriggerBillingHandler : IRequestHandler<TriggerBillingCommand, Unit
             idempotencyKey,
             subscription.Gateway);
 
-        await _billings.AddAsync(billing, ct);
+        // Conditional insert — if a concurrent caller already inserted the same
+        // IdempotencyKey, we still return an idempotent Unit.Value instead of a 500.
+        var inserted = await _billings.AddIfAbsentByIdempotencyKeyAsync(billing, ct);
+        if (!inserted)
+            return Unit.Value;
 
         await _messageBus.PublishAsync(
             new BillingRequested(subscription.Id, idempotencyKey, DateTime.UtcNow), ct);

@@ -1,15 +1,23 @@
 using BillingEngine.Application.DTOs;
 using BillingEngine.Application.Interfaces;
 using BillingEngine.Domain.Entities;
+using BillingEngine.Domain.Enums;
 using BillingEngine.Domain.Events;
 using BillingEngine.Domain.Interfaces;
+using BillingEngine.Infrastructure.Persistence;
 using MassTransit;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace BillingEngine.Worker.Consumers;
 
 public class BillingRequestedConsumer : IConsumer<BillingRequested>
 {
+    // Short-lived guard just to collapse concurrent deliveries of the same message —
+    // the *permanent* idempotency marker is Billing.Status == Paid in the DB.
+    private static readonly TimeSpan ConcurrencyGuardTtl = TimeSpan.FromMinutes(5);
+
+    private readonly AppDbContext _db;
     private readonly IBillingRepository _billings;
     private readonly ISubscriptionRepository _subscriptions;
     private readonly IPlanRepository _plans;
@@ -18,6 +26,7 @@ public class BillingRequestedConsumer : IConsumer<BillingRequested>
     private readonly ILogger<BillingRequestedConsumer> _logger;
 
     public BillingRequestedConsumer(
+        AppDbContext db,
         IBillingRepository billings,
         ISubscriptionRepository subscriptions,
         IPlanRepository plans,
@@ -25,6 +34,7 @@ public class BillingRequestedConsumer : IConsumer<BillingRequested>
         IPaymentGateway gateway,
         ILogger<BillingRequestedConsumer> logger)
     {
+        _db            = db;
         _billings      = billings;
         _subscriptions = subscriptions;
         _plans         = plans;
@@ -38,22 +48,34 @@ public class BillingRequestedConsumer : IConsumer<BillingRequested>
         var msg = context.Message;
         var ct  = context.CancellationToken;
 
-        // Redis idempotency: guarantee at-most-once processing even under retries.
-        var redisKey = $"billing-processed:{msg.IdempotencyKey}";
-        var isNew = await _idempotency.SetIfNotExistsAsync(redisKey, TimeSpan.FromHours(24), ct);
-        if (!isNew)
-        {
-            _logger.LogInformation(
-                "Billing {Key} already processed — skipping", msg.IdempotencyKey);
-            return;
-        }
-
         var billing = await _billings.GetByIdempotencyKeyAsync(msg.IdempotencyKey, ct);
         if (billing is null)
         {
             _logger.LogWarning(
                 "Billing record not found for idempotency key {Key}", msg.IdempotencyKey);
             return;
+        }
+
+        // Permanent idempotency marker: once a billing is Paid, further deliveries are no-ops.
+        // We do NOT short-circuit on Failed, because operations may requeue to retry.
+        if (billing.Status == BillingStatus.Paid)
+        {
+            _logger.LogInformation(
+                "Billing {Key} already paid — skipping", msg.IdempotencyKey);
+            return;
+        }
+
+        // Collapse concurrent deliveries. If another consumer instance is actively processing
+        // this same message, let MassTransit retry us later instead of double-charging.
+        var concurrencyKey = $"billing-inflight:{msg.IdempotencyKey}";
+        var acquired = await _idempotency.SetIfNotExistsAsync(concurrencyKey, ConcurrencyGuardTtl, ct);
+        if (!acquired)
+        {
+            _logger.LogInformation(
+                "Billing {Key} already in-flight — throwing to trigger MassTransit retry",
+                msg.IdempotencyKey);
+            throw new InvalidOperationException(
+                $"Concurrent processing of billing {msg.IdempotencyKey}");
         }
 
         var subscription = await _subscriptions.GetByIdAsync(billing.SubscriptionId, ct);
@@ -106,15 +128,19 @@ public class BillingRequestedConsumer : IConsumer<BillingRequested>
         if (result.Success)
         {
             attempt.Complete(result.TransactionId!);
-            await _billings.UpdateAttemptAsync(attempt, ct);
-
             billing.MarkAsPaid();
-            await _billings.UpdateAsync(billing, ct);
-
             // Advance next billing date by the plan's interval (cycle-aligned, no drift).
             subscription.UpdateNextBillingDate(
                 subscription.NextBillingDate.AddDays(plan.BillingCycle.IntervalDays));
-            await _subscriptions.UpdateAsync(subscription, ct);
+
+            // Atomic commit of attempt + billing + subscription — a crash between the
+            // gateway success and any of these saves would otherwise wedge the subscription.
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            _db.BillingAttempts.Update(attempt);
+            _db.Billings.Update(billing);
+            _db.Subscriptions.Update(subscription);
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
 
             _logger.LogInformation(
                 "Billing {Key} succeeded — txn {TxnId}", msg.IdempotencyKey, result.TransactionId);

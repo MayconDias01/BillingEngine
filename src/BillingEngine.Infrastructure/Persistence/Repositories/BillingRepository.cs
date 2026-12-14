@@ -22,6 +22,38 @@ public class BillingRepository : IBillingRepository
         await _db.SaveChangesAsync(ct);
     }
 
+    public async Task<bool> AddIfAbsentByIdempotencyKeyAsync(Billing billing, CancellationToken ct)
+    {
+        await _db.Billings.AddAsync(billing, ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Another concurrent request won the race on IX_Billings_IdempotencyKey.
+            // Detach so the context does not keep tracking the rejected entity.
+            _db.Entry(billing).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+            return false;
+        }
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        // Postgres SQLSTATE 23505 = unique_violation.
+        // Inspect the chain so it works whether the Npgsql exception is direct or wrapped.
+        for (var inner = ex.InnerException; inner is not null; inner = inner.InnerException)
+        {
+            if (inner.GetType().FullName == "Npgsql.PostgresException")
+            {
+                var sqlState = inner.GetType().GetProperty("SqlState")?.GetValue(inner) as string;
+                if (sqlState == "23505") return true;
+            }
+        }
+        return false;
+    }
+
     public async Task UpdateAsync(Billing billing, CancellationToken ct)
     {
         _db.Billings.Update(billing);
