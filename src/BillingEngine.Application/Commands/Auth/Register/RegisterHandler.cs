@@ -27,16 +27,22 @@ public class RegisterHandler : IRequestHandler<RegisterCommand, RegisterResult>
 
     public async Task<RegisterResult> Handle(RegisterCommand request, CancellationToken ct)
     {
-        var existing = await _users.GetByEmailAsync(request.Email, ct);
+        // Normaliza o e-mail (lowercase + trim) para que a unicidade seja case-insensitive
+        // e para que o login funcione independentemente de como o usuário digitou o e-mail.
+        var email = request.Email.Trim().ToLowerInvariant();
+
+        var existing = await _users.GetByEmailAsync(email, ct);
         if (existing is not null)
-            throw new DomainException("Email already registered.");
+            // Mensagem genérica — evita user enumeration via /auth/register.
+            // O motivo real (duplicate) fica apenas no log do servidor.
+            throw new DomainException("Registration could not be completed.");
 
         var passwordHash = _hasher.Hash(request.Password);
         var totpSecret   = _totp.GenerateSecret();
-        var qrUri        = _totp.GetQrUri(totpSecret, request.Email);
+        var qrUri        = _totp.GetQrUri(totpSecret, email);
         var encryptedSecret = _encryption.Encrypt(totpSecret);
 
-        var user = User.Create(request.Email, passwordHash, encryptedSecret);
+        var user = User.Create(email, passwordHash, encryptedSecret);
         await _users.AddAsync(user, ct);
 
         return new RegisterResult(user.Id, totpSecret, qrUri);

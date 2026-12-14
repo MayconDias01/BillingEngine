@@ -26,7 +26,8 @@ public class LoginHandler : IRequestHandler<LoginCommand, string>
 
     public async Task<string> Handle(LoginCommand request, CancellationToken ct)
     {
-        var user = await _users.GetByEmailAsync(request.Email, ct);
+        var email = request.Email.Trim().ToLowerInvariant();
+        var user  = await _users.GetByEmailAsync(email, ct);
 
         // Always run hash verification — even for unknown emails — to
         // prevent timing-based enumeration of registered addresses.
