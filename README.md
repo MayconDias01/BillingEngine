@@ -23,13 +23,50 @@ BillingEngine.Worker           (MassTransit consumer, BackgroundService)
 
 ## Como rodar
 
+Pre-requisitos: Docker Desktop (ou outro daemon Docker) rodando.
+
+`.env` nunca e commitado (esta no `.gitignore`) — ele e local de cada
+desenvolvedor e e sempre criado a partir do `.env.example`, que so tem
+placeholders, nunca segredos reais.
+
+**Opcao recomendada (Windows/PowerShell)** — gera `.env` com `DB_PASSWORD`,
+`RABBITMQ_PASS` e `AES_KEY` aleatorios e validos automaticamente (nunca
+sobrescreve um `.env` existente):
+
+```powershell
+./scripts/setup-env.ps1
+```
+
+**Opcao manual** (qualquer SO):
+
 ```bash
 cp .env.example .env
-# edite o .env com valores reais
+```
+
+Depois edite o `.env` gerado e troque `AES_KEY` por uma chave real — o
+placeholder do `.env.example` **nao** e uma chave valida e a API/Worker vao
+falhar ao subir (`Encryption:Key deve conter exatamente 32 bytes`) se ele nao
+for substituido:
+
+```bash
+openssl rand -base64 32
+```
+
+`DB_PASSWORD`, `RABBITMQ_USER`/`RABBITMQ_PASS` e `CERT_PASSWORD` ja tem valores de
+desenvolvimento funcionais no `.env.example` (`CERT_PASSWORD` vazio e esperado —
+sem certificado configurado, a API gera uma chave RSA efemera automaticamente).
+
+```bash
 docker-compose up --build
 ```
 
-A API estara disponivel em `http://localhost:8080/swagger`.
+A API estara disponivel em `http://localhost:8080/swagger`. Isso sobe `api`,
+`worker`, `postgres`, `redis` e `rabbitmq` como containers **persistentes**
+(ficam visiveis no Docker Desktop ate serem parados). Isso e diferente dos
+testes de integracao (`dotnet test .../BillingEngine.IntegrationTests...`), que
+usam Testcontainers para subir containers proprios e efemeros — eles aparecem
+no Docker Desktop só durante a execucao da suite e sao destruidos (removidos)
+automaticamente assim que os testes terminam, por isso não ficam visíveis depois.
 
 ## Testes
 
