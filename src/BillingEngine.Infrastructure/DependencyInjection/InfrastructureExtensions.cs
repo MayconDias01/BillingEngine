@@ -42,10 +42,15 @@ public static class InfrastructureExtensions
         services.AddScoped<IPlanRepository, PlanRepository>();
 
         // ── Segurança ─────────────────────────────────────────────────────
-        // JwtTokenService é instanciado diretamente para expor a chave pública de validação
-        // antes de finalizar a construção do contêiner DI.
-        var jwtService = new JwtTokenService(configuration);
-        services.AddSingleton<ITokenService>(jwtService);
+        // JwtTokenService é resolvido preguiçosamente pelo contêiner (e não construído
+        // aqui, de imediato) para que ele e o middleware JWT Bearer leiam o IConfiguration
+        // já com todas as fontes compostas — inclusive as que um host de teste (ex.:
+        // WebApplicationFactory) injeta depois que AddInfrastructure roda. Construir
+        // JwtTokenService de forma eager aqui capturava um IConfiguration "incompleto":
+        // o middleware validava contra um Issuer, mas o token já tinha sido assinado
+        // com outro, e toda a autenticação Bearer falhava com 401.
+        services.AddSingleton(sp => new JwtTokenService(sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<ITokenService>(sp => sp.GetRequiredService<JwtTokenService>());
 
         services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
         services.AddSingleton<ITotpService, TotpService>();
@@ -53,12 +58,15 @@ public static class InfrastructureExtensions
 
         // ── Autenticação JWT Bearer ────────────────────────────────────────
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
+            .AddJwtBearer();
+
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<JwtTokenService, IConfiguration>((options, jwtService, config) =>
             {
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer           = true,
-                    ValidIssuer              = configuration["Auth:Issuer"] ?? "billing-engine",
+                    ValidIssuer              = config["Auth:Issuer"] ?? "billing-engine",
                     ValidateAudience         = false,
                     ValidateLifetime         = true,
                     ValidateIssuerSigningKey = true,
