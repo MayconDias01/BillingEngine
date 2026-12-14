@@ -1,6 +1,6 @@
 # Autenticação — BillingEngine
 
-> **Status:** Ativo · **Versão:** 2.0 · **Última revisão:** 2026-10-12
+> **Status:** Ativo · **Versão:** 3.0 · **Última revisão:** 2026-12-14
 
 ---
 
@@ -110,12 +110,32 @@ Cliente                    API (Minimal API)            Application (MediatR)
 5. Em caso de sucesso, emite access token + refresh token
 6. O hash SHA-256 do refresh token é armazenado em `RefreshTokens` com TTL de 7 dias
 
+### Verificação MFA — proteção anti-replay (Redis)
+
+1. Após o TOTP ser validado matematicamente, o handler chama
+   `IIdempotencyService.SetIfNotExistsAsync($"mfa:{userId}:{code}", TimeSpan.FromSeconds(90))`
+2. Se a chave já existir (o mesmo código já foi usado por esse usuário nos últimos 90 s),
+   a verificação é rejeitada **mesmo que o código ainda seja matematicamente válido** dentro
+   da janela do TOTP — fecha a janela de replay de até ±30 s que o TOTP sozinho permitiria
+3. Implementado com `RedisIdempotencyService` (SET key value NX PX) — atômico mesmo sob
+   concorrência real, coberto por teste de integração contra Redis real
+   (`RedisIdempotencyServiceTests`)
+
 ### Refresh (`POST /auth/refresh`)
 
 1. Computa SHA-256 do token recebido e busca no banco
-2. Valida: não revogado e não expirado
-3. **Rotaciona**: revoga o token antigo e cria um novo par
-4. Um token já utilizado ou expirado retorna 400
+2. `RefreshTokenRepository.TryRevokeAsync` executa um `UPDATE` condicional atômico
+   (`WHERE TokenHash = @hash AND IsRevoked = false`) e retorna um de três resultados:
+   `Revoked` (primeira utilização — segue o fluxo normal), `AlreadyRevoked` (reuso
+   detectado) ou `NotFoundOrExpired`
+3. Em uso normal (`Revoked`): rotaciona — revoga o token antigo e emite um novo par
+4. **Detecção de reuso (`AlreadyRevoked`)**: um refresh token só é apresentado uma vez em
+   uso legítimo; reapresentá-lo sinaliza que ele vazou (ex.: interceptado e usado por um
+   atacante enquanto o dono também o usa). Nesse caso o handler chama
+   `RevokeAllForUserAsync(userId)`, revogando **toda a família de tokens** daquele
+   usuário — inclusive o token válido emitido pela rotação legítima — forçando um novo
+   login. Coberto por `AuthFlowTests.Refresh_ReusingAnAlreadyRotatedToken_RevokesTheWholeFamily`
+5. Um token já utilizado, desconhecido ou expirado retorna 400
 
 ---
 
@@ -182,12 +202,12 @@ Login ──────────────> PartialToken (5 min, role=mfa_
 |-------------------------------|--------------------------------------------------------------------------------|
 | Enumeração de usuários (login) | Hash Argon2id sempre executado — dummy hash para e-mails desconhecidos         |
 | Brute-force de senha          | Argon2id com 64 MB de memória — ~0,5 s por tentativa                          |
-| Brute-force de TOTP           | Janela de 30 s + 6 dígitos = 1.000.000 combinações; rate limiting (Passo 4)   |
-| Replay de TOTP                | Proteção anti-replay via Redis (Passo 5)                                       |
+| Brute-force de TOTP           | Janela de 30 s + 6 dígitos = 1.000.000 combinações; rate limiting em `/mfa/verify` e `/refresh` (5 req/min por IP) |
+| Replay de TOTP                | Chave de idempotência por usuário+código no Redis, TTL 90 s — rejeita reapresentação mesmo dentro da janela TOTP válida |
 | IDOR no `/mfa/verify`         | `userId` extraído do JWT claim `sub` — não do body                             |
 | Partial token reutilizado     | TTL de 5 min + role `mfa_pending` só aceita no endpoint de MFA                 |
 | Refresh token vazado          | Hash SHA-256 armazenado — token em claro nunca persistido                      |
-| Refresh token reutilizado     | Rotação obrigatória: token revogado na primeira utilização                     |
+| Refresh token reutilizado     | `TryRevokeAsync` detecta reuso e revoga **toda a família** de tokens do usuário (não apenas o token reapresentado) |
 | JWT falsificado               | Assinatura RS256 — chave privada nunca sai do servidor                         |
 
 ---
@@ -195,9 +215,10 @@ Login ──────────────> PartialToken (5 min, role=mfa_
 ## 9. Limitações Conhecidas
 
 - `RefreshTokenExpiresDays` está hardcoded nos handlers (não configurável via `appsettings.json`)
-- Não há proteção anti-replay de TOTP (Redis pendente — Passo 5)
 - Não há endpoint `POST /auth/logout` (revogação explícita do refresh token)
-- Não há lockout após tentativas de login falhas (Passo 4)
+- Não há lockout de conta após N tentativas de login falhas (mitigado parcialmente pelo
+  rate limiting por IP em todos os endpoints de `/auth/*`, mas isso não impede tentativas
+  distribuídas por múltiplos IPs)
 
 ---
 
@@ -207,3 +228,4 @@ Login ──────────────> PartialToken (5 min, role=mfa_
 |------------|--------|----------------------|----------------------------------------------------------------------------|
 | 2026-10-08 | 1.0    | Equipe BillingEngine | Criação — fluxos documentados, handlers pendentes                          |
 | 2026-10-12 | 2.0    | Equipe BillingEngine | Handlers implementados: Register, Login, VerifyMfa, Refresh; RefreshToken entity; migration AddRefreshTokens; endpoint MFA corrigido (IDOR) |
+| 2026-12-14 | 3.0    | Equipe BillingEngine | Proteção anti-replay de TOTP via Redis; detecção de reuso de refresh token com revogação de família completa (`TryRevokeAsync`); rate limiting em `/mfa/verify` e `/refresh`; normalização de e-mail e erro genérico em registro/login (anti-enumeração); cobertura de todos os fluxos por testes unitários e por testes de integração HTTP (`AuthFlowTests`) contra PostgreSQL/Redis reais |
