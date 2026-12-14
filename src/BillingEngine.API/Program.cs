@@ -178,3 +178,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 });
 
 app.Run();
+
+// Exposed so BillingEngine.IntegrationTests can host this API with
+// WebApplicationFactory<Program> and override its configuration.
+public partial class Program { }
