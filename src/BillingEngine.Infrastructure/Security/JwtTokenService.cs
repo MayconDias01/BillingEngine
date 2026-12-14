@@ -98,11 +98,13 @@ public sealed class JwtTokenService : ITokenService
 
         if (!string.IsNullOrWhiteSpace(certPath) && File.Exists(certPath))
         {
-            // X509CertificateLoader é a API recomendada no .NET 9 (substitui o construtor obsoleto)
+            // X509CertificateLoader é a API recomendada no .NET 9 (substitui o construtor obsoleto).
+            // EphemeralKeySet: chave privada vive apenas em memória — não persistimos em nenhum
+            // store de máquina/usuário (desejado em contêineres efêmeros).
             var cert = X509CertificateLoader.LoadPkcs12FromFile(
                 certPath,
                 certPassword,
-                X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
+                X509KeyStorageFlags.EphemeralKeySet);
 
             signingRsa = cert.GetRSAPrivateKey()
                 ?? throw new InvalidOperationException(
