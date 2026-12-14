@@ -23,8 +23,30 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      - name: Test
-        run: dotnet test --configuration Release --no-build --logger trx
+      - name: Unit Tests
+        run: dotnet test tests/BillingEngine.UnitTests/BillingEngine.UnitTests.csproj --configuration Release --no-build --logger trx
+
+  integration-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
+
+      # ubuntu-latest GitHub-hosted runners ship Docker pre-installed and running,
+      # which is all Testcontainers needs — it starts/stops its own ephemeral
+      # PostgreSQL/Redis/RabbitMQ containers for the run, no services: block required.
+      - name: Integration Tests
+        run: dotnet test tests/BillingEngine.IntegrationTests/BillingEngine.IntegrationTests.csproj --configuration Release --no-build --logger trx
 
   security:
     runs-on: ubuntu-latest
@@ -48,7 +70,7 @@ jobs:
         run: dotnet list package --vulnerable --include-transitive
 
   docker:
-    needs: [build-test, security]
+    needs: [build-test, integration-test, security]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     permissions:
