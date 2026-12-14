@@ -63,6 +63,7 @@ public static class AuthEndpoints
         .WithSummary("Verifica código TOTP e emite token de acesso")
         .WithDescription("Requer o token parcial de /auth/login. Retorna access token (15 min) e refresh token (7 dias).")
         .RequireAuthorization(policy => policy.RequireRole("mfa_pending"))
+        .RequireRateLimiting("auth")
         .Produces(200)
         .Produces(400)
         .Produces(401);
@@ -76,6 +77,7 @@ public static class AuthEndpoints
         .WithSummary("Renova o par de tokens")
         .WithDescription("Revoga o refresh token atual e emite um novo par (single-use rotation).")
         .AllowAnonymous()
+        .RequireRateLimiting("auth")
         .Produces(200)
         .ProducesValidationProblem(422)
         .Produces(400);
