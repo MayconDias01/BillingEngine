@@ -36,8 +36,14 @@ function New-RandomSecret([int]$Length = 24) {
     $bytes = New-Object byte[] $Length
     $rng.GetBytes($bytes)
     # Base64 with the characters docker-compose / connection strings dislike
-    # (';', '=', '"') stripped out, so the value is always safe to interpolate.
-    return [Convert]::ToBase64String($bytes) -replace '[;="/+]', ''
+    # stripped out, so the value is always safe to interpolate:
+    #   ';' / '=' / '"'  -> break ADO.NET connection strings
+    #   '$'              -> docker-compose re-interpolates "$x" inside a value
+    #                       pulled from .env as ANOTHER variable reference
+    #                       (e.g. a password containing "$p" silently becomes
+    #                       "<password-without-$p>" with a logged warning,
+    #                       and the container never gets the real password)
+    return [Convert]::ToBase64String($bytes) -replace '[;="/+$]', ''
 }
 
 function New-AesKeyBase64 {
