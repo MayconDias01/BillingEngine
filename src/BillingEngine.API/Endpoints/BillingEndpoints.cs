@@ -27,8 +27,13 @@ public static class BillingEndpoints
             return Results.Accepted();
         })
         .WithName("TriggerBilling")
-        .WithSummary("Dispara cobrança de uma assinatura")
-        .WithDescription("Cria um Billing (Pending) e publica BillingRequested na fila. Idempotente: chamadas repetidas no mesmo dia retornam 202 sem criar duplicata.")
+        .WithSummary("9️⃣ Dispara cobrança de uma assinatura")
+        .WithDescription(
+            "Passo 9 de 10. Cole o `subscriptionId` do Passo 8 na URL (sem corpo). Resposta " +
+            "`202 Accepted` significa \"aceito para processar\", não \"já cobrado\" — quem " +
+            "processa de fato é o Worker, de forma assíncrona (consome a fila do " +
+            "RabbitMQ). Veja o resultado no Passo 10. Idempotente: chamar de novo no mesmo " +
+            "dia para a mesma assinatura não cria cobrança duplicada.")
         .Produces(202)
         .Produces(400)
         .Produces(401)
@@ -49,8 +54,13 @@ public static class BillingEndpoints
             return Results.Ok(attempts);
         })
         .WithName("GetBillingAttempts")
-        .WithSummary("Lista tentativas de cobrança de uma assinatura")
-        .WithDescription("Retorna 404 (não 403) quando a assinatura pertence a outro usuário.")
+        .WithSummary("🔟 Lista tentativas de cobrança de uma assinatura")
+        .WithDescription(
+            "Passo 10 de 10 — o resultado final. Cole o mesmo `subscriptionId` do Passo 9. " +
+            "Se aparecer vazio, aguarde alguns segundos e execute de novo: o Worker ainda " +
+            "pode estar processando a fila. Cada tentativa mostra o status (ex: Paid, " +
+            "Failed) e o motivo. Retorna 404 (não 403) quando a assinatura é de outro " +
+            "usuário, para não revelar se o recurso existe.")
         .Produces(200)
         .Produces(401)
         .Produces(404);

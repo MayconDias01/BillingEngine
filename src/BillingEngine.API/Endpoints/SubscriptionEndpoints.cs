@@ -43,8 +43,13 @@ public static class SubscriptionEndpoints
             return Results.Created($"/subscriptions/{id}", new { id });
         })
         .WithName("CreateSubscription")
-        .WithSummary("Cria uma assinatura")
-        .WithDescription("Associa um Customer a um Plan, define o gateway e calcula a primeira NextBillingDate.")
+        .WithSummary("8️⃣ Cria uma assinatura")
+        .WithDescription(
+            "Passo 8 de 10. Liga o `customerId` (Passo 7) ao `planId` (Passo 6) e calcula a " +
+            "primeira data de cobrança. Use `\"gateway\": \"Fake\"` — é o gateway simulado " +
+            "do projeto (sempre sandbox, nunca cobra nada de verdade); `gatewayCustomerId` " +
+            "e `gatewayPaymentMethodId` podem ser qualquer texto nesse caso. Copie o `id` " +
+            "retornado: vai usar como `subscriptionId` no Passo 9.")
         .Produces(201)
         .ProducesValidationProblem(422)
         .Produces(400)
@@ -64,7 +69,7 @@ public static class SubscriptionEndpoints
             return result is not null ? Results.Ok(result) : Results.NotFound();
         })
         .WithName("GetSubscription")
-        .WithSummary("Retorna uma assinatura pelo ID")
+        .WithSummary("🔎 Retorna uma assinatura pelo ID (opcional, fora do fluxo principal)")
         .WithDescription("Retorna 404 (não 403) quando a assinatura pertence a outro usuário — evita confirmar a existência do recurso.")
         .Produces(200)
         .Produces(401)

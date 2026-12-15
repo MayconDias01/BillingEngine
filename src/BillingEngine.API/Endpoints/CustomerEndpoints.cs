@@ -29,8 +29,11 @@ public static class CustomerEndpoints
             return Results.Created($"/customers/{id}", new { id });
         })
         .WithName("CreateCustomer")
-        .WithSummary("Cria um customer")
-        .WithDescription("O documento é criptografado com AES-256-GCM antes de persistir. O Customer fica vinculado ao userId do JWT.")
+        .WithSummary("7️⃣ Cria um cliente (customer)")
+        .WithDescription(
+            "Passo 7 de 10. `document` é criptografado (AES-256-GCM) antes de salvar, pode " +
+            "usar qualquer número fictício — não é validado como CPF/CNPJ real. Copie o " +
+            "`id` da resposta: vai usar como `customerId` no Passo 8 (criar assinatura).")
         .Produces(201)
         .ProducesValidationProblem(422)
         .Produces(401);

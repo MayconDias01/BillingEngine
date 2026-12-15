@@ -13,8 +13,12 @@ public static class PlanEndpoints
             return Results.Ok(plans);
         })
         .WithName("GetAllPlans")
-        .WithSummary("Lista todos os planos ativos")
-        .WithDescription("Retorna Basic ($9.99/30d), Pro ($29.99/30d) e Enterprise ($299.99/365d).")
+        .WithSummary("6️⃣ Lista todos os planos ativos")
+        .WithDescription(
+            "Passo 6 de 10. Já vêm cadastrados de fábrica, não precisa criar nenhum: " +
+            "Basic ($9.99/30d), Pro ($29.99/30d) e Enterprise ($299.99/365d). " +
+            "Execute sem corpo e copie o `id` de um deles — vai usar no Passo 8 " +
+            "(criar assinatura).")
         .WithTags("Plans")
         .RequireAuthorization(policy => policy.RequireRole("user"))
         .Produces(200)

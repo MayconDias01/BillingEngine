@@ -21,8 +21,11 @@ public static class AuthEndpoints
             return Results.Created($"/auth/{result.UserId}", result);
         })
         .WithName("Register")
-        .WithSummary("Registra um novo usuário")
-        .WithDescription("Cria conta, gera segredo TOTP e retorna QR code URI para configuração do autenticador.")
+        .WithSummary("1️⃣ Registra um novo usuário")
+        .WithDescription(
+            "Passo 1 de 10 do fluxo completo (veja o topo desta página). " +
+            "Cria a conta e devolve um `totpSecret` — guarde esse valor, ele é usado no " +
+            "Passo 4 para gerar o código de 6 dígitos do MFA.")
         .AllowAnonymous()
         .RequireRateLimiting("auth")
         .Produces(201)
@@ -35,8 +38,11 @@ public static class AuthEndpoints
             return Results.Ok(new { partialToken });
         })
         .WithName("Login")
-        .WithSummary("Autentica com e-mail e senha")
-        .WithDescription("Retorna token parcial (role=mfa_pending, 5 min) para ser usado em /auth/mfa/verify.")
+        .WithSummary("2️⃣ Autentica com e-mail e senha")
+        .WithDescription(
+            "Passo 2 de 10. Devolve um `partialToken` que só serve para confirmar o MFA no " +
+            "Passo 4 — ele NÃO dá acesso aos outros endpoints ainda. Vale só 5 minutos, " +
+            "então não demore para usá-lo.")
         .AllowAnonymous()
         .RequireRateLimiting("auth")
         .Produces(200)
@@ -60,8 +66,14 @@ public static class AuthEndpoints
             return Results.Ok(tokenPair);
         })
         .WithName("VerifyMfa")
-        .WithSummary("Verifica código TOTP e emite token de acesso")
-        .WithDescription("Requer o token parcial de /auth/login. Retorna access token (15 min) e refresh token (7 dias).")
+        .WithSummary("4️⃣ Verifica código TOTP e emite token de acesso")
+        .WithDescription(
+            "Passo 4 de 10. Antes de clicar Execute: (Passo 3) clique em Authorize no topo " +
+            "da página e cole o `partialToken` do Passo 2 — sem escrever \"Bearer\" na " +
+            "frente. O `code` aqui é o número de 6 dígitos gerado a partir do `totpSecret` " +
+            "do Passo 1 (app autenticador, ou TOTP calculado manualmente). Sucesso devolve " +
+            "`accessToken` (15 min) e `refreshToken` (7 dias) — troque o Authorize pelo " +
+            "`accessToken` antes de seguir para os próximos endpoints (Passo 5).")
         .RequireAuthorization(policy => policy.RequireRole("mfa_pending"))
         .RequireRateLimiting("auth")
         .Produces(200)
@@ -74,8 +86,12 @@ public static class AuthEndpoints
             return Results.Ok(tokenPair);
         })
         .WithName("RefreshToken")
-        .WithSummary("Renova o par de tokens")
-        .WithDescription("Revoga o refresh token atual e emite um novo par (single-use rotation).")
+        .WithSummary("🔁 Renova o par de tokens (opcional, fora do fluxo principal)")
+        .WithDescription(
+            "Use quando o `accessToken` expirar (depois de 15 min), para não ter que " +
+            "refazer login + MFA. Envia o `refreshToken` e recebe um par novo. Cada " +
+            "`refreshToken` só pode ser usado uma vez — reusar um já trocado revoga toda " +
+            "a família de tokens por segurança (proteção contra roubo de token).")
         .AllowAnonymous()
         .RequireRateLimiting("auth")
         .Produces(200)

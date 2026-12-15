@@ -1,5 +1,6 @@
 using BillingEngine.API.Endpoints;
 using BillingEngine.API.Middleware;
+using BillingEngine.API.Swagger;
 using BillingEngine.Application.Behaviors;
 using BillingEngine.Application.Commands.Auth.Register;
 using BillingEngine.Infrastructure.DependencyInjection;
@@ -86,7 +87,35 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title       = "BillingEngine API",
         Version     = "v1",
-        Description = "Motor de cobrança recorrente — documentação da API REST.",
+        Description = """
+            Motor de cobrança recorrente — documentação da API REST.
+
+            ## Como testar do zero (nessa ordem)
+
+            1. **`POST /auth/register`** — cria sua conta. Guarde o `totpSecret` da resposta
+               (cole num app autenticador tipo Google Authenticator, ou gere o código de 6
+               dígitos por conta própria se souber como).
+            2. **`POST /auth/login`** — mesmo e-mail/senha. Devolve um `partialToken`
+               (válido só 5 minutos — use logo).
+            3. Clique no cadeado **Authorize** no topo desta página e cole **só o token**,
+               sem escrever a palavra "Bearer" na frente (o Swagger já adiciona isso sozinho).
+            4. **`POST /auth/mfa/verify`** — informe o código de 6 dígitos do autenticador.
+               Devolve `accessToken` (15 min) e `refreshToken` (7 dias).
+            5. Volte no **Authorize** e troque pelo `accessToken` novo (role mudou de
+               `mfa_pending` para `user` — o token antigo não funciona mais nos próximos passos).
+            6. **`GET /plans`** — veja os planos já cadastrados e copie o `id` de um deles.
+            7. **`POST /customers`** — crie um cliente e copie o `id` retornado.
+            8. **`POST /subscriptions`** — associe o `customerId` + `planId` dos passos
+               anteriores. Use `"gateway": "Fake"` — é o gateway simulado do projeto, não
+               precisa de Stripe nem de nenhum cartão real.
+            9. **`POST /billing/charge/{subscriptionId}`** — dispara a cobrança (processada
+               de forma assíncrona; o worker consome a fila e grava o resultado).
+            10. **`GET /billing/{subscriptionId}/attempts`** — veja o resultado da cobrança.
+
+            As seções abaixo (Auth, Plans, Customers, Subscriptions, Billing) já estão na
+            ordem acima. Cada endpoint já vem com um exemplo de corpo pronto — troque só os
+            valores marcados como "COLE_AQUI_...".
+            """,
         Contact     = new OpenApiContact
         {
             Name  = "Equipe BillingEngine",
@@ -96,7 +125,9 @@ builder.Services.AddSwaggerGen(c =>
 
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
-        Description  = "JWT Bearer. Formato: Bearer {token}",
+        Description  = "Cole SOMENTE o token JWT aqui (sem escrever \"Bearer\" na frente — " +
+                        "o Swagger adiciona esse prefixo sozinho; colar \"Bearer <token>\" " +
+                        "gera \"Bearer Bearer <token>\" e a chamada falha com 401).",
         Name         = "Authorization",
         In           = ParameterLocation.Header,
         Type         = SecuritySchemeType.Http,
@@ -114,6 +145,9 @@ builder.Services.AddSwaggerGen(c =>
             Array.Empty<string>()
         }
     });
+
+    c.SchemaFilter<FriendlyExamplesSchemaFilter>();
+    c.DocumentFilter<FlowOrderDocumentFilter>();
 });
 
 // ── Health Checks ─────────────────────────────────────────────────────────
